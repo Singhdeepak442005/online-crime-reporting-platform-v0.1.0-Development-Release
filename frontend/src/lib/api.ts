@@ -1,4 +1,4 @@
-const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const API = (import.meta.env.VITE_API_URL || "https://asking-adrian-live-composer.trycloudflare.com").replace(/\/$/, "");
 
 export async function api<T>(
   path: string,

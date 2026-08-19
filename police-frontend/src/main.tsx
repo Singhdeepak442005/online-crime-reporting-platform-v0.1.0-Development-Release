@@ -1,7 +1,7 @@
 import React, { FormEvent, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const API_URL = (import.meta.env.VITE_API_URL || "https://asking-adrian-live-composer.trycloudflare.com").replace(/\/$/, "");
 
 type Officer = {
   id: number;
