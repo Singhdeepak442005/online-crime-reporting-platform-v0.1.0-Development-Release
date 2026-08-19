@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.vscode/
+.idea/

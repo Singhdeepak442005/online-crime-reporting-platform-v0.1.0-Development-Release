@@ -1,0 +1,298 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Header
+from sqlalchemy.orm import Session
+
+from ..core.db import get_db
+from ..core.security import verify_password, create_token, decode_token
+from ..models.models import User, Complaint
+from ..schemas import ComplaintOut
+
+router = APIRouter(prefix="/api/police", tags=["Police"])
+
+
+def current_police(db: Session, authorization: str | None):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Authentication required")
+
+    try:
+        payload = decode_token(authorization.split(" ", 1)[1])
+        user = db.get(User, int(payload["sub"]))
+    except Exception:
+        raise HTTPException(401, "Invalid token")
+
+    if not user or user.role != "police":
+        raise HTTPException(403, "Police authorization required")
+
+    return user
+
+
+def complaint_output(c: Complaint):
+    return ComplaintOut(
+        complaint_id=c.complaint_id,
+        title=c.title,
+        category=c.category,
+        priority=c.priority,
+        status=c.status,
+        created_at=c.created_at.isoformat() if c.created_at else None,
+        phone=c.phone,
+        received_at=c.received_at.isoformat()
+        if c.received_at else None,
+        viewed_at=c.viewed_at.isoformat()
+        if c.viewed_at else None,
+        viewed_by=c.viewed_by,
+        investigation_started_at=(
+            c.investigation_started_at.isoformat()
+            if c.investigation_started_at else None
+        ),
+        resolved_at=c.resolved_at.isoformat()
+        if c.resolved_at else None,
+        closed_at=c.closed_at.isoformat()
+        if c.closed_at else None,
+        police_note=c.police_note,
+    )
+
+
+@router.post("/login")
+def police_login(
+    username: str,
+    password: str,
+    db: Session = Depends(get_db),
+):
+    username = username.strip().lower()
+
+    officer = (
+        db.query(User)
+        .filter(User.username == username)
+        .first()
+    )
+
+    if not officer:
+        raise HTTPException(
+            401,
+            "Invalid police username or password"
+        )
+
+    if officer.role != "police":
+        raise HTTPException(
+            403,
+            "This account is not a police account"
+        )
+
+    if not verify_password(password, officer.password_hash):
+        raise HTTPException(
+            401,
+            "Invalid police username or password"
+        )
+
+    token = create_token(str(officer.id), "police")
+
+    return {
+        "access_token": token,
+        "user": {
+            "id": officer.id,
+            "username": officer.username,
+            "name": officer.name,
+            "email": officer.email,
+            "role": officer.role,
+        },
+    }
+
+
+@router.get("/cases", response_model=list[ComplaintOut])
+def police_cases(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    current_police(db, authorization)
+
+    rows = (
+        db.query(Complaint)
+        .order_by(Complaint.created_at.desc())
+        .all()
+    )
+
+    return [complaint_output(c) for c in rows]
+
+
+@router.post(
+    "/cases/{complaint_id}/view",
+    response_model=ComplaintOut
+)
+def view_case(
+    complaint_id: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    officer = current_police(db, authorization)
+
+    c = (
+        db.query(Complaint)
+        .filter(Complaint.complaint_id == complaint_id)
+        .first()
+    )
+
+    if not c:
+        raise HTTPException(404, "Complaint not found")
+
+    now = datetime.utcnow()
+
+    if not c.received_at:
+        c.received_at = now
+
+    if not c.viewed_at:
+        c.viewed_at = now
+        c.viewed_by = officer.id
+
+    if c.status == "submitted":
+        c.status = "received"
+
+    db.commit()
+    db.refresh(c)
+
+    return complaint_output(c)
+
+
+@router.post(
+    "/cases/{complaint_id}/investigate",
+    response_model=ComplaintOut
+)
+def start_investigation(
+    complaint_id: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    officer = current_police(db, authorization)
+
+    c = (
+        db.query(Complaint)
+        .filter(Complaint.complaint_id == complaint_id)
+        .first()
+    )
+
+    if not c:
+        raise HTTPException(404, "Complaint not found")
+
+    now = datetime.utcnow()
+
+    if not c.received_at:
+        c.received_at = now
+
+    if not c.viewed_at:
+        c.viewed_at = now
+        c.viewed_by = officer.id
+
+    if not c.investigation_started_at:
+        c.investigation_started_at = now
+
+    c.status = "under_investigation"
+
+    db.commit()
+    db.refresh(c)
+
+    return complaint_output(c)
+
+
+@router.post(
+    "/cases/{complaint_id}/resolve",
+    response_model=ComplaintOut
+)
+def resolve_case(
+    complaint_id: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    officer = current_police(db, authorization)
+
+    c = (
+        db.query(Complaint)
+        .filter(Complaint.complaint_id == complaint_id)
+        .first()
+    )
+
+    if not c:
+        raise HTTPException(404, "Complaint not found")
+
+    now = datetime.utcnow()
+
+    if not c.received_at:
+        c.received_at = now
+
+    if not c.viewed_at:
+        c.viewed_at = now
+        c.viewed_by = officer.id
+
+    if not c.investigation_started_at:
+        c.investigation_started_at = now
+
+    c.status = "resolved"
+    c.resolved_at = now
+
+    db.commit()
+    db.refresh(c)
+
+    return complaint_output(c)
+
+
+@router.post(
+    "/cases/{complaint_id}/close",
+    response_model=ComplaintOut
+)
+def close_case(
+    complaint_id: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    current_police(db, authorization)
+
+    c = (
+        db.query(Complaint)
+        .filter(Complaint.complaint_id == complaint_id)
+        .first()
+    )
+
+    if not c:
+        raise HTTPException(404, "Complaint not found")
+
+    if c.status != "resolved":
+        raise HTTPException(
+            400,
+            "Case must be resolved before closing"
+        )
+
+    c.status = "closed"
+    c.closed_at = datetime.utcnow()
+
+    db.commit()
+    db.refresh(c)
+
+    return complaint_output(c)
+
+
+@router.post(
+    "/cases/{complaint_id}/note",
+    response_model=ComplaintOut
+)
+def save_police_note(
+    complaint_id: str,
+    note: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    current_police(db, authorization)
+
+    c = (
+        db.query(Complaint)
+        .filter(Complaint.complaint_id == complaint_id)
+        .first()
+    )
+
+    if not c:
+        raise HTTPException(404, "Complaint not found")
+
+    c.police_note = note.strip()
+
+    db.commit()
+    db.refresh(c)
+
+    return complaint_output(c)
